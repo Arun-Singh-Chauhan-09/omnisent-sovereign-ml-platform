@@ -1,0 +1,18 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directory: /ml
+    schedule: { interval: weekly }
+  - package-ecosystem: pip
+    directory: /ml
+    schedule: { interval: weekly }
+  - package-ecosystem: terraform
+    directories: [/terraform/landing-zone, /terraform/platform]
+    schedule: { interval: weekly }
+    # Major provider/module versions change schemas; upgrade those deliberately.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]

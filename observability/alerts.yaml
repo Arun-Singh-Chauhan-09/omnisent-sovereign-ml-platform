@@ -1,0 +1,79 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: uas-ml-platform
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: uas-recording
+      rules:
+        - record: uas:inference_p95_seconds
+          expr: histogram_quantile(0.95, sum by (le) (rate(uas_inference_seconds_bucket[5m])))
+        - record: uas:error_ratio_5m
+          expr: |
+            sum(rate(uas_requests_total{code=~"5.."}[5m]))
+            / clamp_min(sum(rate(uas_requests_total[5m])), 1e-9)
+        # Estimated training cost from what training pods request.
+        # Assumed prices (edit for your instance types): 0.048 USD/vCPU-h, 0.0065 USD/GiB-h.
+        - record: uas:training_cost_usd_per_hour:estimate
+          expr: |
+            sum(kube_pod_container_resource_requests{namespace="ml", pod=~"train-.*", resource="cpu"}) * 0.048
+            + sum(kube_pod_container_resource_requests{namespace="ml", pod=~"train-.*", resource="memory"}) / 1024^3 * 0.0065
+
+    - name: uas-model-quality
+      rules:
+        - alert: ServingModelBelowQualityGate
+          expr: min by (pod, version) (uas_golden_accuracy) < 0.9
+          for: 1m
+          labels: { severity: warning, team: ml-platform }
+          annotations:
+            summary: "Pod {{ $labels.pod }} loaded model {{ $labels.version }} below the golden-set gate; it receives no traffic"
+        - alert: ServingRolloutStuck
+          expr: |
+            kube_deployment_status_condition{namespace="ml", deployment="uas-serve", condition="Progressing", status="false"} == 1
+          labels: { severity: critical, team: ml-platform }
+          annotations:
+            summary: "uas-serve rollout is stuck — likely a model that fails the quality gate. Roll back: kubectl -n ml rollout undo deploy/uas-serve"
+        - alert: InputDriftDetected
+          # Live feature mean is more than 3 training standard deviations away.
+          expr: max by (feature) (uas_feature_drift_zscore) > 3
+          for: 10m
+          labels: { severity: warning, team: ml-platform }
+          annotations:
+            summary: "Feature {{ $labels.feature }} has drifted from the training distribution — retraining or a sensor check is needed"
+
+    - name: uas-serving-reliability
+      rules:
+        - alert: ServingUnavailable
+          expr: kube_deployment_status_replicas_available{namespace="ml", deployment="uas-serve"} == 0
+          for: 1m
+          labels: { severity: critical, team: ml-platform }
+          annotations:
+            summary: "No ready inference pods"
+        - alert: InferenceLatencyHigh
+          expr: uas:inference_p95_seconds > 0.1
+          for: 5m
+          labels: { severity: warning, team: ml-platform }
+          annotations:
+            summary: "Inference p95 latency above 100 ms"
+        - alert: InferenceErrorsHigh
+          expr: uas:error_ratio_5m > 0.01
+          for: 5m
+          labels: { severity: critical, team: ml-platform }
+          annotations:
+            summary: "More than 1% of inference requests fail with 5xx"
+
+    - name: uas-training
+      rules:
+        - alert: TrainingJobFailed
+          expr: kube_job_status_failed{namespace="ml", job_name=~"train-.*"} > 0
+          labels: { severity: warning, team: ml-platform }
+          annotations:
+            summary: "Training job {{ $labels.job_name }} failed (quality gate or crash). Nothing was published."
+        - alert: TrainingPodRestarted
+          expr: increase(kube_pod_container_status_restarts_total{namespace="ml", pod=~"train-.*"}[15m]) > 0
+          labels: { severity: info, team: ml-platform }
+          annotations:
+            summary: "A training pod restarted; it resumes from its last checkpoint"

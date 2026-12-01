@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: object-store
+data:
+  MODEL_BUCKET: REPLACE_WITH_models_bucket
+  AWS_DEFAULT_REGION: eusc-de-east-1

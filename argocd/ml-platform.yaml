@@ -1,0 +1,30 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ml-platform
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Arun-Singh-Chauhan-09/omnisent-sovereign-ml-platform.git
+    targetRevision: main
+    path: k8s/overlays/local          # k8s/overlays/aws on EKS
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ml
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - RespectIgnoreDifferences=true   # later syncs keep the live model version too
+  # Drill 02 changes the model version with `kubectl patch`; without this,
+  # self-heal would revert it within seconds. In real use the version is
+  # changed by a Git commit, which is the audit trail of what is deployed.
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      name: uas-serve
+      jsonPointers:
+        - /spec/template/metadata/annotations/uas~1model-version

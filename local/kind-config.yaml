@@ -1,0 +1,8 @@
+# kind >= v0.24: kindnet enforces NetworkPolicy, which drill 04 depends on.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: uas
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker
