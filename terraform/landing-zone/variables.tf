@@ -15,8 +15,8 @@ variable "allowed_regions" {
     and Zurich (eu-central-2) are in Europe but not in the EU, so they are
     deliberately absent. In the aws-eusc partition only eusc-de-east-1 exists.
   EOT
-  type    = list(string)
-  default = ["eusc-de-east-1", "eu-central-1"]
+  type        = list(string)
+  default     = ["eusc-de-east-1", "eu-central-1"]
 
   validation {
     condition = alltrue([
