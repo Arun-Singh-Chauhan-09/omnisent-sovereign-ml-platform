@@ -1,0 +1,58 @@
+{
+  "title": "UAS ML platform",
+  "uid": "uas-ml-platform",
+  "schemaVersion": 39,
+  "version": 1,
+  "time": { "from": "now-1h", "to": "now" },
+  "refresh": "30s",
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Golden-set accuracy by pod",
+      "gridPos": { "x": 0, "y": 0, "w": 8, "h": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "thresholds": { "mode": "absolute", "steps": [ { "color": "red", "value": null }, { "color": "green", "value": 0.9 } ] } } },
+      "targets": [ { "refId": "A", "expr": "uas_golden_accuracy", "legendFormat": "{{pod}} {{version}}" } ]
+    },
+    {
+      "id": 2, "type": "timeseries", "title": "Predictions per second by class",
+      "gridPos": { "x": 8, "y": 0, "w": 8, "h": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [ { "refId": "A", "expr": "sum by (class) (rate(uas_predictions_total[5m]))", "legendFormat": "{{class}}" } ]
+    },
+    {
+      "id": 3, "type": "timeseries", "title": "Inference p95 latency",
+      "gridPos": { "x": 16, "y": 0, "w": 8, "h": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [ { "refId": "A", "expr": "uas:inference_p95_seconds", "legendFormat": "p95" } ]
+    },
+    {
+      "id": 4, "type": "timeseries", "title": "Input drift (z-score vs training data; alert at 3)",
+      "gridPos": { "x": 0, "y": 6, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "max by (feature) (uas_feature_drift_zscore)", "legendFormat": "{{feature}}" },
+        { "refId": "B", "expr": "vector(3)", "legendFormat": "alert threshold" }
+      ]
+    },
+    {
+      "id": 5, "type": "stat", "title": "Training cost estimate (USD / hour while running)",
+      "gridPos": { "x": 12, "y": 6, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "currencyUSD", "decimals": 3 } },
+      "targets": [ { "refId": "A", "expr": "uas:training_cost_usd_per_hour:estimate" } ]
+    },
+    {
+      "id": 6, "type": "stat", "title": "Ready inference pods",
+      "gridPos": { "x": 18, "y": 6, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [ { "refId": "A", "expr": "kube_deployment_status_replicas_available{namespace=\"ml\", deployment=\"uas-serve\"}" } ]
+    },
+    {
+      "id": 7, "type": "logs", "title": "Training and serving logs (Loki)",
+      "gridPos": { "x": 0, "y": 14, "w": 24, "h": 9 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [ { "refId": "A", "expr": "{namespace=\"ml\"}" } ]
+    }
+  ]
+}

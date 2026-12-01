@@ -1,0 +1,7 @@
+# Every entry needs a reason. Fix findings first; accept only what is justified.
+
+# EKS node security group allows egress to 0.0.0.0/0 (terraform-aws-modules/eks default).
+# In this design that rule cannot reach the internet: the VPC has no internet
+# gateway and no NAT, so the only reachable destinations are in-VPC endpoints.
+AWS-0104
+AVD-AWS-0104

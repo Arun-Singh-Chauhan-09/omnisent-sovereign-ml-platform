@@ -1,0 +1,40 @@
+# EKS in the AWS European Sovereign Cloud (or an EU region). Differences from local:
+#  - models live in the KMS-encrypted S3 bucket from terraform/platform (no MinIO)
+#  - pods get AWS access through IRSA roles, never static keys
+#  - object-store egress goes to the VPC endpoints (no NAT, no internet)
+# Fill the placeholders from `terraform -chdir=terraform/platform output`.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ml
+resources:
+  - ../../base
+  - object-store-config.yaml
+patches:
+  - target: { kind: ServiceAccount, name: uas-serve }
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          eks.amazonaws.com/role-arn: REPLACE_WITH_serving_role_arn
+  - target: { kind: ServiceAccount, name: uas-train }
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          eks.amazonaws.com/role-arn: REPLACE_WITH_training_role_arn
+  # IRSA needs the projected service-account token (the role is assumed with it).
+  - target: { kind: ServiceAccount }
+    patch: |-
+      - op: replace
+        path: /automountServiceAccountToken
+        value: true
+  - target: { kind: NetworkPolicy, name: allow-object-store }
+    patch: |-
+      - op: replace
+        path: /spec/egress
+        value:
+          - to:
+              - ipBlock:
+                  cidr: 10.50.0.0/16      # the VPC: S3 gateway + interface endpoints
+            ports:
+              - { port: 443, protocol: TCP }

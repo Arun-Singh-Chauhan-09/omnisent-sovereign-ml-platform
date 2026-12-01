@@ -1,0 +1,148 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/arun-singh-chauhan-09/omnisent-sovereign-ml-platform
+
+jobs:
+  ml-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install -r ml/requirements.txt pytest
+      - run: cd ml && pytest -q
+
+  policy:
+    name: policy (EU regions only)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: policy unit tests
+        run: docker run --rm -v "$PWD:/project" -w /project openpolicyagent/conftest:latest verify -p policy/terraform
+      - name: all Terraform in the repo is EU-only
+        run: docker run --rm -v "$PWD:/project" -w /project openpolicyagent/conftest:latest test --parser hcl2 -p policy/terraform terraform/landing-zone/ terraform/platform/
+      - name: drill 01 — a non-EU provider must be rejected
+        run: |
+          if docker run --rm -v "$PWD:/project" -w /project openpolicyagent/conftest:latest test --parser hcl2 -p policy/terraform policy/fixtures/bad_provider.tf; then
+            echo "::error::non-EU provider was accepted"; exit 1
+          fi
+          echo "rejected as expected"
+
+  kubernetes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: render overlays and the training job
+        run: |
+          mkdir -p rendered
+          kubectl kustomize k8s/overlays/local > rendered/local.yaml
+          kubectl kustomize k8s/overlays/aws   > rendered/aws.yaml
+          MODEL_VERSION=v1 LABEL_NOISE=0.0 SKIP_GATE=0 ROUNDS=5 ROUND_SLEEP=2 \
+            envsubst '${MODEL_VERSION} ${LABEL_NOISE} ${SKIP_GATE} ${ROUNDS} ${ROUND_SLEEP}' \
+            < k8s/jobs/train-job.yaml.tpl > rendered/train-job.yaml
+      - name: kubeconform (strict, incl. CRDs)
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz
+          ./kubeconform -strict -summary \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            rendered/ argocd/ observability/alerts.yaml
+      - name: promtool check rules
+        run: |
+          python3 -c "import yaml; yaml.safe_dump(yaml.safe_load(open('observability/alerts.yaml'))['spec'], open('rules.yaml','w'))"
+          docker run --rm -v "$PWD:/w" --entrypoint promtool prom/prometheus:latest check rules /w/rules.yaml
+      - run: python3 -m json.tool observability/dashboards/ml-platform.json > /dev/null
+      - run: shellcheck local/*.sh drills/*.sh
+
+  terraform:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        dir: [terraform/landing-zone, terraform/platform]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+      - run: terraform fmt -check -recursive
+        working-directory: ${{ matrix.dir }}
+      - run: terraform init -backend=false -input=false
+        working-directory: ${{ matrix.dir }}
+      - run: terraform validate
+        working-directory: ${{ matrix.dir }}
+
+  security-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Trivy — IaC misconfigurations
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          trivyignores: .trivyignore
+      - name: Trivy — committed secrets
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scanners: secret
+          scan-ref: .
+          exit-code: "1"
+      - name: Checkov — Terraform (report only)
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: terraform
+          framework: terraform
+          soft_fail: true
+          output_format: cli
+
+  image:
+    needs: [ml-tests, security-scan]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t "$IMAGE:${{ github.sha }}" ml/
+      - name: smoke test — image trains and serves
+        run: |
+          docker run --rm -e ROUNDS=2 -e CHECKPOINT_DIR=/tmp/ck -e MODEL_DIR=/tmp/m -e MODEL_VERSION=ci \
+            "$IMAGE:${{ github.sha }}" python -m uas.train
+      - name: Trivy — image vulnerabilities (fixable HIGH/CRITICAL fail the build)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ github.sha }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: push (main only)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag "$IMAGE:${{ github.sha }}" "$IMAGE:0.1.0"
+          docker push "$IMAGE:${{ github.sha }}"
+          docker push "$IMAGE:0.1.0"
+          echo "DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:${{ github.sha }}")" >> "$GITHUB_ENV"
+      - uses: sigstore/cosign-installer@v3
+        if: github.ref == 'refs/heads/main'
+      - name: cosign sign (keyless)
+        if: github.ref == 'refs/heads/main'
+        run: cosign sign --yes "$DIGEST"
