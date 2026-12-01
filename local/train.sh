@@ -14,6 +14,7 @@ export ROUNDS="${ROUNDS:-5}"
 export ROUND_SLEEP="${ROUND_SLEEP:-2}"
 
 # Only substitute our variables; ${S3_ENDPOINT} etc. are for the container shell.
+# shellcheck disable=SC2016  # single quotes on purpose: envsubst gets the literal names
 envsubst '${MODEL_VERSION} ${LABEL_NOISE} ${SKIP_GATE} ${ROUNDS} ${ROUND_SLEEP}' \
   < k8s/jobs/train-job.yaml.tpl | kubectl apply -f -
 
