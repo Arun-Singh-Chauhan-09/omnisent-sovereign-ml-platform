@@ -7,6 +7,7 @@ cd "$(dirname "$0")/.."
 
 V=v-spot
 export MODEL_VERSION=$V LABEL_NOISE=0.0 SKIP_GATE=0 ROUNDS=8 ROUND_SLEEP=10
+# shellcheck disable=SC2016  # single quotes on purpose: envsubst gets the literal names
 envsubst '${MODEL_VERSION} ${LABEL_NOISE} ${SKIP_GATE} ${ROUNDS} ${ROUND_SLEEP}' \
   < k8s/jobs/train-job.yaml.tpl | kubectl apply -f -
 

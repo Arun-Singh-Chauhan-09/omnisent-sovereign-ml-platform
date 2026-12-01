@@ -24,7 +24,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -r ml/requirements.txt pytest
-      - run: cd ml && pytest -q
+      - run: cd ml && python -m pytest -q
 
   policy:
     name: policy (EU regions only)
@@ -71,12 +71,13 @@ jobs:
   terraform:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         dir: [terraform/landing-zone, terraform/platform]
     steps:
       - uses: actions/checkout@v7
       - uses: hashicorp/setup-terraform@v4
-      - run: terraform fmt -check -recursive
+      - run: terraform fmt -check -diff -recursive
         working-directory: ${{ matrix.dir }}
       - run: terraform init -backend=false -input=false
         working-directory: ${{ matrix.dir }}
@@ -92,6 +93,7 @@ jobs:
         with:
           scan-type: config
           scan-ref: .
+          skip-dirs: policy/fixtures   # deliberately bad Terraform for drill 01
           severity: HIGH,CRITICAL
           exit-code: "1"
           trivyignores: .trivyignore

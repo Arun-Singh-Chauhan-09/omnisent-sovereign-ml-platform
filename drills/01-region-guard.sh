@@ -5,7 +5,7 @@
 # Layer 3 (in AWS): the eu-regions-only SCP denies the API call even if 1 and 2
 #          were bypassed. Not runnable locally — see the write-up.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 run_conftest() {
   docker run --rm -v "$PWD:/project" -w /project openpolicyagent/conftest:latest "$@"
